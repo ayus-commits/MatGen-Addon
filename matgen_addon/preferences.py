@@ -34,6 +34,14 @@ class MatGenPreferences(AddonPreferences):
         description="Text-to-image model id on Hugging Face",
         default=_hf.DEFAULT_MODEL,
     )
+    hf_inference_provider: StringProperty(
+        name="Inference Provider",
+        description="Which Hugging Face inference provider runs the model: "
+        + ", ".join(_hf.SUPPORTED_PROVIDERS)
+        + ". 'auto' picks the first one that serves the model, in the order set at "
+        "huggingface.co/settings/inference-providers",
+        default=_hf.DEFAULT_PROVIDER,
+    )
     openai_api_key: StringProperty(
         name="API Key",
         description="OpenAI API key (sk-...)",
@@ -54,6 +62,8 @@ class MatGenPreferences(AddonPreferences):
         box.label(text="Hugging Face", icon="URL")
         box.prop(self, "hf_token")
         box.prop(self, "hf_model")
+        box.prop(self, "hf_inference_provider")
+        box.label(text="Options: " + ", ".join(_hf.SUPPORTED_PROVIDERS), icon="INFO")
 
         box = layout.box()
         box.label(text="OpenAI", icon="URL")
@@ -69,6 +79,7 @@ class _DefaultPrefs:
     output_dir = ""
     hf_token = ""
     hf_model = _hf.DEFAULT_MODEL
+    hf_inference_provider = _hf.DEFAULT_PROVIDER
     openai_api_key = ""
     openai_model = _openai.DEFAULT_MODEL
 
@@ -81,7 +92,11 @@ def get_prefs(context):
 def get_provider_config(prefs, provider_id: str) -> ProviderConfig:
     """Read plain values out of the prefs on the main thread (workers must not touch bpy)."""
     if provider_id == "huggingface":
-        return ProviderConfig(api_key=prefs.hf_token.strip(), model=prefs.hf_model.strip())
+        return ProviderConfig(
+            api_key=prefs.hf_token.strip(),
+            model=prefs.hf_model.strip(),
+            inference_provider=prefs.hf_inference_provider.strip().lower(),
+        )
     if provider_id == "openai":
         return ProviderConfig(api_key=prefs.openai_api_key.strip(), model=prefs.openai_model.strip())
     return ProviderConfig()

@@ -11,8 +11,25 @@ from matgen_addon.generation import generator, imaging, providers
 from matgen_addon.generation.errors import ProviderError
 from matgen_addon.generation.jobs import Job
 from matgen_addon.generation.providers import ProviderConfig
+from matgen_addon.generation.providers import huggingface as hf_module
 
 PNG = imaging.encode_png(np.full((2, 2, 3), 0.25, dtype=np.float32))
+
+
+def _hub_answer(path):
+    """Fake Hub model info. 'dict-model' uses the dict form, everything else the list form."""
+    text_to_image = "text-to-image"
+    if "/dict-model" in path:
+        return {"inferenceProviderMapping": {
+            "together": {"providerId": "tg/x", "status": "live", "task": text_to_image},
+            "fal-ai": {"providerId": "fal-ai/flux/schnell", "status": "live", "task": text_to_image},
+        }}
+    return {"inferenceProviderMapping": [
+        {"provider": "nebius", "providerId": "nb/x", "status": "live", "task": text_to_image},
+        {"provider": "replicate", "providerId": "owner/flux", "status": "live", "task": text_to_image},
+        {"provider": "wavespeed", "providerId": "wavespeed-ai/flux", "status": "live", "task": text_to_image},
+        {"provider": "fal-ai", "providerId": "fal-ai/other", "status": "live", "task": "image-to-image"},
+    ]}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -39,6 +56,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(402, b'{"error": "credits exhausted"}', "application/json")
         elif "bad-key" in self.path:
             self._send(401, b'{"error": {"message": "Invalid API key"}}', "application/json")
+        elif self.path.startswith("/api/models/"):
+            self._send(200, json.dumps(_hub_answer(self.path)).encode(), "application/json")
+        elif self.path.startswith("/fal-ai/"):
+            body = {"images": [{"url": f"{self._root()}/image.png"}]}
+            self._send(200, json.dumps(body).encode(), "application/json")
+        elif self.path.startswith("/replicate/"):
+            self._send(200, json.dumps({"output": [f"{self._root()}/image.png"]}).encode(), "application/json")
+        elif self.path.startswith("/wavespeed/api/v3/"):
+            body = {"data": {"urls": {"get": f"{self._root()}/wavespeed/poll/1"}}}
+            self._send(200, json.dumps(body).encode(), "application/json")
+        elif self.path.startswith("/wavespeed/poll/"):
+            body = {"data": {"status": "completed", "outputs": [f"{self._root()}/image.png"]}}
+            self._send(200, json.dumps(body).encode(), "application/json")
         elif self.path.endswith("/images/generations"):
             body = json.dumps({"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
             self._send(200, body.encode(), "application/json")
@@ -49,6 +79,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"images": [{"url": url}]}).encode(), "application/json")
         else:
             self._send(200, PNG, "image/png")
+
+    def _root(self):
+        return f"http://127.0.0.1:{self.server.server_port}"
 
     do_POST = _handle
     do_GET = _handle
@@ -102,11 +135,12 @@ def test_offline_pattern_tiles_seamlessly():
 
 
 def test_huggingface_request_shape(server):
-    cfg = ProviderConfig(api_key="hf_x", model="some/model", base_url=f"{server}/models")
+    cfg = ProviderConfig(api_key="hf_x", model="some/model", base_url=server, inference_provider="hf-inference")
     out = providers.get_provider("huggingface").generate("a prompt", 512, cfg)
     assert imaging.detect_format(out["basecolor"]) == "png"
+    assert len(_Handler.requests) == 1  # hf-inference needs no Hub lookup
     method, path, headers, payload = _Handler.requests[-1]
-    assert (method, path) == ("POST", "/models/some/model")
+    assert (method, path) == ("POST", "/hf-inference/models/some/model")
     assert headers["Authorization"] == "Bearer hf_x"
     assert payload == {"inputs": "a prompt", "parameters": {"width": 512, "height": 512}}
 
@@ -127,7 +161,7 @@ def test_openai_request_shape_and_b64_parsing(server):
 
 
 def test_json_response_with_image_url_is_downloaded(server):
-    cfg = ProviderConfig(api_key="hf_x", model="json-url", base_url=f"{server}/models")
+    cfg = ProviderConfig(api_key="hf_x", model="json-url", base_url=server, inference_provider="hf-inference")
     out = providers.get_provider("huggingface").generate("p", 64, cfg)
     assert out["basecolor"] == PNG
 
@@ -135,9 +169,9 @@ def test_json_response_with_image_url_is_downloaded(server):
 def test_http_errors_become_friendly_messages(server):
     hf = providers.get_provider("huggingface")
     with pytest.raises(ProviderError, match="Out of credits"):
-        hf.generate("p", 64, ProviderConfig(api_key="k", model="no-credits", base_url=f"{server}/m"))
+        hf.generate("p", 64, ProviderConfig(api_key="k", model="no-credits", base_url=server, inference_provider="hf-inference"))
     with pytest.raises(ProviderError, match="rejected.*Invalid API key"):
-        hf.generate("p", 64, ProviderConfig(api_key="k", model="bad-key", base_url=f"{server}/m"))
+        hf.generate("p", 64, ProviderConfig(api_key="k", model="bad-key", base_url=server, inference_provider="hf-inference"))
 
 
 def test_missing_key_is_reported_before_any_request():
@@ -147,13 +181,13 @@ def test_missing_key_is_reported_before_any_request():
 
 
 def test_unreachable_host_is_reported():
-    cfg = ProviderConfig(api_key="k", model="m", base_url="http://127.0.0.1:1/models", timeout=2)
+    cfg = ProviderConfig(api_key="k", model="m", base_url="http://127.0.0.1:1", timeout=2, inference_provider="hf-inference")
     with pytest.raises(ProviderError, match="Could not reach"):
         providers.get_provider("huggingface").generate("p", 64, cfg)
 
 
 def test_generate_raw_builds_prompt_and_requires_basecolor(server):
-    cfg = ProviderConfig(api_key="k", model="m", base_url=f"{server}/models")
+    cfg = ProviderConfig(api_key="k", model="m", base_url=server, inference_provider="hf-inference")
     out = generator.generate_raw("huggingface", "oak planks", 256, cfg)
     assert "basecolor" in out
     sent = _Handler.requests[-1][3]["inputs"]
@@ -161,6 +195,59 @@ def test_generate_raw_builds_prompt_and_requires_basecolor(server):
 
     with pytest.raises(ValueError):
         generator.generate_raw("offline", "   ", 64, ProviderConfig())
+
+
+@pytest.fixture()
+def hub(server, monkeypatch):
+    monkeypatch.setattr(hf_module, "HUB_MODELS_URL", f"{server}/api/models")
+    return server
+
+
+def _hf(server, model, inference_provider):
+    cfg = ProviderConfig(api_key="hf_x", model=model, base_url=server, inference_provider=inference_provider)
+    return providers.get_provider("huggingface").generate("a prompt", 512, cfg)
+
+
+def test_hf_fal_ai_uses_mapped_id_and_image_size(hub):
+    out = _hf(hub, "dict-model", "fal-ai")
+    assert out["basecolor"] == PNG
+    paths = [r[1] for r in _Handler.requests]
+    assert paths[0].startswith("/api/models/dict-model?") and "inferenceProviderMapping" in paths[0]
+    assert _Handler.requests[0][2]["Authorization"] == "Bearer hf_x"
+    method, path, headers, payload = _Handler.requests[1]
+    assert (method, path) == ("POST", "/fal-ai/fal-ai/flux/schnell")
+    assert headers["Authorization"] == "Bearer hf_x"
+    assert payload == {"prompt": "a prompt", "image_size": {"width": 512, "height": 512}}
+    assert paths[2] == "/image.png"
+
+
+def test_hf_replicate_route_and_prefer_header(hub):
+    assert _hf(hub, "list-model", "replicate")["basecolor"] == PNG
+    _, path, headers, payload = _Handler.requests[1]
+    assert path == "/replicate/v1/models/owner/flux/predictions"
+    assert headers["Prefer"] == "wait"
+    assert payload == {"input": {"prompt": "a prompt", "width": 512, "height": 512}}
+
+
+def test_hf_wavespeed_polls_until_done(hub):
+    assert _hf(hub, "list-model", "wavespeed")["basecolor"] == PNG
+    paths = [r[1] for r in _Handler.requests]
+    assert paths[1:] == ["/wavespeed/api/v3/wavespeed-ai/flux", "/wavespeed/poll/1", "/image.png"]
+
+
+def test_hf_auto_picks_first_supported_text_to_image_provider(hub):
+    _hf(hub, "list-model", "auto")  # nebius is listed first but not supported here
+    assert _Handler.requests[1][1].startswith("/replicate/")
+    _Handler.requests.clear()
+    _hf(hub, "dict-model", "")  # empty means auto
+    assert _Handler.requests[1][1] == "/fal-ai/fal-ai/flux/schnell"
+
+
+def test_hf_provider_errors(hub):
+    with pytest.raises(ProviderError, match="not available on fal-ai.*available: nebius, replicate, wavespeed"):
+        _hf(hub, "list-model", "fal-ai")  # fal-ai only offers image-to-image for this model
+    with pytest.raises(ProviderError, match="Unknown inference provider 'nope'"):
+        _hf(hub, "list-model", "nope")
 
 
 def test_job_returns_result_and_reraises_errors():

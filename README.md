@@ -34,8 +34,10 @@ Providers:
 | Provider | Needs | Notes |
 |---|---|---|
 | Offline test pattern | nothing | Procedural pattern. Use it to check that everything works. |
-| Hugging Face | access token | Free accounts get very small monthly credits. Model is configurable in preferences. |
+| Hugging Face | access token | Free accounts get very small monthly credits. Model and inference provider are configurable in preferences. |
 | OpenAI | API key | Paid per image. Always returns 1024 px for the newer image models. |
+
+For Hugging Face, **Inference Provider** picks which service runs the model, through Hugging Face's router: `auto` (default), `hf-inference`, `fal-ai`, `replicate` or `wavespeed`. `auto` uses the first of these that serves the model, in the order set at huggingface.co/settings/inference-providers. MatGen asks the Hub which providers serve the model, so you get a clear error if the one you typed doesn't.
 
 Put keys in **Preferences > Add-ons > MatGen**. They are stored in plain text in Blender's user preferences.
 

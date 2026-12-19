@@ -23,6 +23,9 @@ class ProviderConfig:
     model: str = ""
     base_url: str = ""
     timeout: float = 120.0
+    # Hugging Face only: which inference provider serves the model
+    # ("auto", "hf-inference", "fal-ai", ...). Ignored by other providers.
+    inference_provider: str = ""
 
 
 class Provider(ABC):
