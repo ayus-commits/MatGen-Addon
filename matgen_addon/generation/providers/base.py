@@ -26,6 +26,9 @@ class ProviderConfig:
     # Hugging Face only: which inference provider serves the model
     # ("auto", "hf-inference", "fal-ai", ...). Ignored by other providers.
     inference_provider: str = ""
+    # Cloudflare only.
+    account_id: str = ""
+    steps: int = 0  # 0 = the provider's default
 
 
 class Provider(ABC):

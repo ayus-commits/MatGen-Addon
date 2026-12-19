@@ -5,10 +5,11 @@ add-ons do. Only enter keys on a machine you trust.
 """
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import IntProperty, StringProperty
 from bpy.types import AddonPreferences
 
 from .generation.providers import ProviderConfig
+from .generation.providers import cloudflare as _cf
 from .generation.providers import huggingface as _hf
 from .generation.providers import openai as _openai
 
@@ -42,6 +43,29 @@ class MatGenPreferences(AddonPreferences):
         "huggingface.co/settings/inference-providers",
         default=_hf.DEFAULT_PROVIDER,
     )
+    cf_account_id: StringProperty(
+        name="Account ID",
+        description="Your Cloudflare account ID (Cloudflare dashboard > Workers AI, or the URL after dash.cloudflare.com/)",
+        default="",
+    )
+    cf_api_token: StringProperty(
+        name="API Token",
+        description="Cloudflare API token with Workers AI Read and Edit permissions",
+        subtype="PASSWORD",
+        default="",
+    )
+    cf_model: StringProperty(
+        name="Model",
+        description="Workers AI text-to-image model id",
+        default=_cf.DEFAULT_MODEL,
+    )
+    cf_steps: IntProperty(
+        name="Steps",
+        description="Diffusion steps for FLUX.1 schnell. More steps can look better but use more of the free allowance",
+        default=_cf.DEFAULT_STEPS,
+        min=1,
+        max=_cf.MAX_STEPS,
+    )
     openai_api_key: StringProperty(
         name="API Key",
         description="OpenAI API key (sk-...)",
@@ -66,6 +90,13 @@ class MatGenPreferences(AddonPreferences):
         box.label(text="Options: " + ", ".join(_hf.SUPPORTED_PROVIDERS), icon="INFO")
 
         box = layout.box()
+        box.label(text="Cloudflare Workers AI (free daily allowance)", icon="URL")
+        box.prop(self, "cf_account_id")
+        box.prop(self, "cf_api_token")
+        box.prop(self, "cf_model")
+        box.prop(self, "cf_steps")
+
+        box = layout.box()
         box.label(text="OpenAI", icon="URL")
         box.prop(self, "openai_api_key")
         box.prop(self, "openai_model")
@@ -80,6 +111,10 @@ class _DefaultPrefs:
     hf_token = ""
     hf_model = _hf.DEFAULT_MODEL
     hf_inference_provider = _hf.DEFAULT_PROVIDER
+    cf_account_id = ""
+    cf_api_token = ""
+    cf_model = _cf.DEFAULT_MODEL
+    cf_steps = _cf.DEFAULT_STEPS
     openai_api_key = ""
     openai_model = _openai.DEFAULT_MODEL
 
@@ -97,9 +132,28 @@ def get_provider_config(prefs, provider_id: str) -> ProviderConfig:
             model=prefs.hf_model.strip(),
             inference_provider=prefs.hf_inference_provider.strip().lower(),
         )
+    if provider_id == "cloudflare":
+        return ProviderConfig(
+            api_key=prefs.cf_api_token.strip(),
+            model=prefs.cf_model.strip(),
+            account_id=prefs.cf_account_id.strip(),
+            steps=int(prefs.cf_steps),
+        )
     if provider_id == "openai":
         return ProviderConfig(api_key=prefs.openai_api_key.strip(), model=prefs.openai_model.strip())
     return ProviderConfig()
+
+
+def missing_settings(prefs, provider_id: str) -> str | None:
+    """A short hint if the chosen provider still needs something in the preferences, else None."""
+    config = get_provider_config(prefs, provider_id)
+    if provider_id == "huggingface" and not config.api_key:
+        return "Add your Hugging Face token in the add-on preferences."
+    if provider_id == "cloudflare" and not (config.account_id and config.api_key):
+        return "Add your Cloudflare account ID and API token in the add-on preferences."
+    if provider_id == "openai" and not config.api_key:
+        return "Add your OpenAI API key in the add-on preferences."
+    return None
 
 
 def register():

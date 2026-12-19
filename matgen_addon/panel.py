@@ -3,18 +3,8 @@
 import bpy
 from bpy.types import Panel
 
-from .generation.providers import get_provider
 from .materials.node_builder import find_controls
-from .preferences import get_prefs
-
-
-def _missing_key_warning(context, provider_id):
-    provider = get_provider(provider_id)
-    if not provider.requires_key:
-        return None
-    prefs = get_prefs(context)
-    key = prefs.hf_token if provider_id == "huggingface" else prefs.openai_api_key
-    return None if key.strip() else f"Add your {provider.label} key in the add-on preferences."
+from .preferences import get_prefs, missing_settings
 
 
 class MATGEN_PT_main(Panel):
@@ -34,7 +24,7 @@ class MATGEN_PT_main(Panel):
         col.prop(props, "provider", text="")
         col.prop(props, "resolution", text="")
 
-        warning = _missing_key_warning(context, props.provider)
+        warning = missing_settings(get_prefs(context), props.provider)
         if warning:
             layout.label(text=warning, icon="ERROR")
 

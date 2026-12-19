@@ -41,6 +41,9 @@ def _server_message(body: bytes) -> str:
     except ValueError:
         return text[:200]
     if isinstance(obj, dict):
+        errors = obj.get("errors")  # Cloudflare: {"success": false, "errors": [{"code", "message"}]}
+        if isinstance(errors, list) and errors and isinstance(errors[0], dict) and errors[0].get("message"):
+            return str(errors[0]["message"])[:300]
         err = obj.get("error", obj.get("message"))
         if isinstance(err, dict):
             err = err.get("message")

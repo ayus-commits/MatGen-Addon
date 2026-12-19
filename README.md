@@ -35,9 +35,12 @@ Providers:
 |---|---|---|
 | Offline test pattern | nothing | Procedural pattern. Use it to check that everything works. |
 | Hugging Face | access token | Free accounts get very small monthly credits. Model and inference provider are configurable in preferences. |
+| Cloudflare Workers AI | account ID + API token | **Free daily allowance** (10,000 Neurons, resets 00:00 UTC; roughly a couple of hundred FLUX.1 schnell images). On the free plan it just stops when used up, nothing is billed. Image size is fixed by the model. |
 | OpenAI | API key | Paid per image. Always returns 1024 px for the newer image models. |
 
 For Hugging Face, **Inference Provider** picks which service runs the model, through Hugging Face's router: `auto` (default), `hf-inference`, `fal-ai`, `replicate` or `wavespeed`. `auto` uses the first of these that serves the model, in the order set at huggingface.co/settings/inference-providers. MatGen asks the Hub which providers serve the model, so you get a clear error if the one you typed doesn't.
+
+For Cloudflare: sign up free at dash.cloudflare.com, copy your **Account ID** (Workers AI page, or the id in the dashboard URL), then create an **API token** under My Profile > API Tokens using the "Workers AI" template (Read and Edit). **Steps** (1 to 8, default 4) trades quality for allowance.
 
 Put keys in **Preferences > Add-ons > MatGen**. They are stored in plain text in Blender's user preferences.
 

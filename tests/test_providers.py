@@ -56,6 +56,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(402, b'{"error": "credits exhausted"}', "application/json")
         elif "bad-key" in self.path:
             self._send(401, b'{"error": {"message": "Invalid API key"}}', "application/json")
+        elif self.path.startswith("/accounts/"):
+            if "/cf-quota/" in self.path:
+                body = {"success": False, "errors": [{"code": 4006, "message": "daily free allocation exceeded"}]}
+                self._send(429, json.dumps(body).encode(), "application/json")
+            elif "/raw-png/" in self.path:
+                self._send(200, PNG, "image/png")
+            else:
+                body = {"result": {"image": base64.b64encode(PNG).decode()}, "success": True, "errors": []}
+                self._send(200, json.dumps(body).encode(), "application/json")
         elif self.path.startswith("/api/models/"):
             self._send(200, json.dumps(_hub_answer(self.path)).encode(), "application/json")
         elif self.path.startswith("/fal-ai/"):
@@ -99,7 +108,7 @@ def server():
 
 def test_registry():
     ids = [p.id for p in providers.list_providers()]
-    assert ids == ["huggingface", "openai", "offline"]
+    assert ids == ["huggingface", "cloudflare", "openai", "offline"]
     assert providers.get_provider("offline").requires_key is False
     with pytest.raises(KeyError):
         providers.get_provider("nope")
@@ -248,6 +257,43 @@ def test_hf_provider_errors(hub):
         _hf(hub, "list-model", "fal-ai")  # fal-ai only offers image-to-image for this model
     with pytest.raises(ProviderError, match="Unknown inference provider 'nope'"):
         _hf(hub, "list-model", "nope")
+
+
+def _cf(server, **kw):
+    cfg = ProviderConfig(**{"api_key": "cf_tok", "account_id": "acc123", "base_url": server, **kw})
+    return providers.get_provider("cloudflare").generate("a prompt", 1024, cfg)
+
+
+def test_cloudflare_request_shape_and_base64_result(server):
+    assert _cf(server, steps=6)["basecolor"] == PNG
+    method, path, headers, payload = _Handler.requests[-1]
+    assert (method, path) == ("POST", "/accounts/acc123/ai/run/@cf/black-forest-labs/flux-1-schnell")
+    assert headers["Authorization"] == "Bearer cf_tok"
+    assert payload == {"prompt": "a prompt", "steps": 6}  # schema allows only these two keys
+
+
+def test_cloudflare_defaults_clamps_and_other_models(server):
+    _cf(server)
+    assert _Handler.requests[-1][3]["steps"] == 4
+    _cf(server, steps=50)
+    assert _Handler.requests[-1][3]["steps"] == 8
+    assert _cf(server, model="@cf/raw-png/sdxl")["basecolor"] == PNG
+    assert _Handler.requests[-1][3] == {"prompt": "a prompt"}
+
+
+def test_cloudflare_long_prompt_is_cut_to_limit(server):
+    cfg = ProviderConfig(api_key="t", account_id="a", base_url=server)
+    providers.get_provider("cloudflare").generate("x" * 3000, 512, cfg)
+    assert len(_Handler.requests[-1][3]["prompt"]) == 2048
+
+
+def test_cloudflare_errors(server):
+    with pytest.raises(ProviderError, match="account ID"):
+        providers.get_provider("cloudflare").generate("p", 64, ProviderConfig(api_key="t"))
+    with pytest.raises(ProviderError, match="API token"):
+        providers.get_provider("cloudflare").generate("p", 64, ProviderConfig(account_id="a"))
+    with pytest.raises(ProviderError, match="429.*daily free allocation exceeded"):
+        _cf(server, model="@cf/cf-quota/flux")
 
 
 def test_job_returns_result_and_reraises_errors():
