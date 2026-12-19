@@ -48,8 +48,21 @@ def _server_message(body: bytes) -> str:
         if isinstance(err, dict):
             err = err.get("message")
         if isinstance(err, str):
-            return err[:300]
+            return (err + _first_node_error(obj.get("node_errors")))[:400]
     return text[:200]
+
+
+def _first_node_error(node_errors) -> str:
+    """ComfyUI explains a rejected workflow per node: return the first reason, if any."""
+    if not isinstance(node_errors, dict):
+        return ""
+    for node in node_errors.values():
+        for err in (node.get("errors") or []) if isinstance(node, dict) else []:
+            if isinstance(err, dict):
+                detail = err.get("details") or err.get("message") or ""
+                cls = node.get("class_type", "")
+                return f" ({cls}: {detail})" if cls else f" ({detail})"
+    return ""
 
 
 def describe_http_error(code: int, body: bytes) -> str:

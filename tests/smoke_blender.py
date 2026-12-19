@@ -18,6 +18,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import matgen_addon  # noqa: E402
+from matgen_addon import runtime  # noqa: E402
 
 failures = []
 
@@ -63,15 +64,15 @@ check(result == {"CANCELLED"} and "prompt" in error.lower(), f"empty prompt is r
 props.prompt = "oak planks"
 props.provider = "huggingface"
 result, error = run_generate()
-check(result == {"CANCELLED"} and props.status.startswith("Error"), "missing key gives an error status")
-check("token" in props.status.lower(), f"error mentions the token ({props.status!r})")
+check(result == {"CANCELLED"} and runtime.state.status.startswith("Error"), "missing key gives an error status")
+check("token" in runtime.state.status.lower(), f"error mentions the token ({runtime.state.status!r})")
 
 # Happy path with the offline provider.
 props.provider = "offline"
 props.resolution = "512"
 props.prompt = "weathered oak planks"
 result, error = run_generate()
-check(result == {"FINISHED"}, f"offline generation finished ({props.status or error})")
+check(result == {"FINISHED"}, f"offline generation finished ({runtime.state.status or error})")
 
 mat = obj.active_material
 check(mat is not None and mat.get("matgen"), "material created, tagged and assigned")
@@ -253,6 +254,30 @@ check(np.abs(shifted - centre).mean() > 0.005, "shifting the texture changes the
 tweaked.brightness = 0.3
 darker = render_centre(out.with_name("darker.png"))
 check(darker.mean() < shifted.mean() * 0.8, f"brightness 0.3 darkens the render ({shifted.mean():.3f} -> {darker.mean():.3f})")
+
+# Seamless pass. The offline pattern already tiles, so it is skipped for it;
+# pretend it doesn't to exercise the pass.
+check(props.seamless, "Make Seamless is on by default")
+props.prompt = "seam test"
+bpy.context.view_layer.objects.active = obj  # the render step left the camera active
+bpy.ops.matgen.generate()
+check("seamless" not in runtime.state.status, "tileable provider skips the seamless pass")
+from matgen_addon.generation.providers.offline import OfflineTestProvider  # noqa: E402
+
+OfflineTestProvider.tileable = False
+try:
+    textures = Path(tempfile.gettempdir()) / "matgen_textures"
+    before = set(textures.glob("seam_test_*_basecolor_original.png"))
+    check(bpy.ops.matgen.generate() == {"FINISHED"} and "made seamless" in runtime.state.status, f"seamless pass ran ({runtime.state.status})")
+    check(len(set(textures.glob("seam_test_*_basecolor_original.png")) - before) == 1, "original image kept next to the seamless one")
+    check(not any("_original" in i.name for i in bpy.data.images), "the original is not left inside the .blend")
+    props.seamless = False
+    before = set(textures.glob("seam_test_*_original.png"))
+    bpy.ops.matgen.generate()
+    check(set(textures.glob("seam_test_*_original.png")) == before and "seamless" not in runtime.state.status,
+          "Make Seamless off keeps the image as generated")
+finally:
+    OfflineTestProvider.tileable = True
 
 matgen_addon.unregister()
 check(not hasattr(bpy.types.Scene, "matgen"), "unregister removes scene.matgen")

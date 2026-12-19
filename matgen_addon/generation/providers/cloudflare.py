@@ -23,6 +23,7 @@ import json
 from .. import net
 from ..errors import ProviderError
 from ..imaging import detect_format
+from ..progress import Progress, report
 from .base import Provider, ProviderConfig
 
 DEFAULT_MODEL = "@cf/black-forest-labs/flux-1-schnell"
@@ -58,7 +59,9 @@ class CloudflareProvider(Provider):
     description = "FLUX.1 schnell on Cloudflare. Free daily allowance. Needs an account ID and API token."
     requires_key = True
 
-    def generate(self, prompt: str, size: int, config: ProviderConfig) -> dict[str, bytes]:
+    def generate(
+        self, prompt: str, size: int, config: ProviderConfig, progress: Progress | None = None
+    ) -> dict[str, bytes]:
         if not config.account_id:
             raise ProviderError("Add your Cloudflare account ID in the add-on preferences.")
         if not config.api_key:
@@ -70,6 +73,7 @@ class CloudflareProvider(Provider):
         if "flux-1-schnell" in model:  # its schema rejects unknown keys, so send steps only to it
             payload["steps"] = max(1, min(MAX_STEPS, config.steps or DEFAULT_STEPS))
 
+        report(progress, "Waiting for Cloudflare")
         body, _ = net.request(
             f"{base}/accounts/{config.account_id}/ai/run/{model}",
             payload=payload,

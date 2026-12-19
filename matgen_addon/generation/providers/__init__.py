@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from .base import MAP_NAMES, Provider, ProviderConfig
 from .cloudflare import CloudflareProvider
+from .comfyui import ComfyUIProvider
 from .huggingface import HuggingFaceProvider
 from .offline import OfflineTestProvider
 from .openai import OpenAIProvider
 
 _PROVIDERS: dict[str, Provider] = {
     p.id: p
-    for p in (HuggingFaceProvider(), CloudflareProvider(), OpenAIProvider(), OfflineTestProvider())
+    for p in (
+        HuggingFaceProvider(),
+        CloudflareProvider(),
+        ComfyUIProvider(),
+        OpenAIProvider(),
+        OfflineTestProvider(),
+    )
 }
 
 DEFAULT_PROVIDER_ID = HuggingFaceProvider.id

@@ -13,10 +13,14 @@ import traceback
 import bpy
 from bpy.types import Operator
 
+from . import runtime
 from .generation import generator
 from .generation.errors import ProviderError
 from .generation.jobs import Job
+from .generation.progress import Cancelled, Progress
 from .generation.prompt import clean_prompt, slugify
+from .generation.providers import get_provider
+from .generation.seamless import make_seamless
 from .materials import images, node_builder
 from .preferences import get_prefs, get_provider_config
 from .properties import COLOR_KEYS, PLACEMENT_KEYS, SURFACE_KEYS
@@ -45,6 +49,8 @@ class MATGEN_OT_generate(Operator):
     _timer = None
     _job = None
     _params = None
+    _progress = None
+    _building = False
 
     @classmethod
     def poll(cls, context):
@@ -54,7 +60,7 @@ class MATGEN_OT_generate(Operator):
             obj is not None
             and hasattr(obj.data, "materials")
             and props is not None
-            and not props.is_running
+            and not runtime.state.running
         )
 
     # ---- shared steps ------------------------------------------------------
@@ -70,6 +76,7 @@ class MATGEN_OT_generate(Operator):
         provider_id = props.provider
         prefs = get_prefs(context)
         return {
+            "seamless": props.seamless and not get_provider(provider_id).tileable,
             "object_name": context.active_object.name,
             "prompt": prompt,
             "provider_id": provider_id,
@@ -99,7 +106,12 @@ class MATGEN_OT_generate(Operator):
         loaded = {}
         arrays = {}
         for name, data in raw_images.items():
-            path = images.save_bytes(data, out_dir, f"{stem}_{name}")
+            if params["seamless"]:
+                # Keep the image as generated, and use a blended, tileable copy in the material.
+                original = images.save_bytes(data, out_dir, f"{stem}_{name}_original")
+                path = images.save_array(make_seamless(images.read_array(original)), out_dir, f"{stem}_{name}")
+            else:
+                path = images.save_bytes(data, out_dir, f"{stem}_{name}")
             loaded[name] = images.load_image(path, pack=pack)
             if name in ("basecolor", "height"):
                 arrays[name] = images.image_to_array(loaded[name])
@@ -123,13 +135,17 @@ class MATGEN_OT_generate(Operator):
         node_builder.assign_material(obj, mat)
 
         derived = ", ".join(sorted(completion.derived)) or "none"
-        return mat, f"Applied '{mat.name}' to {obj.name} (derived maps: {derived})"
+        seamless = ", made seamless" if params["seamless"] else ""
+        return mat, f"Applied '{mat.name}' to {obj.name} (derived maps: {derived}{seamless})"
 
     def _fail(self, context, exc):
+        if isinstance(exc, Cancelled):
+            runtime.state.status = "Cancelled."
+            return
         if not isinstance(exc, (ProviderError, ValueError)):
             traceback.print_exception(type(exc), exc, exc.__traceback__)
         message = str(exc) or exc.__class__.__name__
-        context.scene.matgen.status = f"Error: {message}"
+        runtime.state.status = f"Error: {message}"
         self.report({"ERROR"}, message)
 
     def _cleanup(self, context):
@@ -137,7 +153,7 @@ class MATGEN_OT_generate(Operator):
             context.window_manager.event_timer_remove(self._timer)
             self._timer = None
         self._job = None
-        context.scene.matgen.is_running = False
+        runtime.state.stop()
         _tag_redraw(context)
 
     # ---- synchronous path (scripts, tests) ---------------------------------
@@ -154,7 +170,7 @@ class MATGEN_OT_generate(Operator):
         except Exception as exc:
             self._fail(context, exc)
             return {"CANCELLED"}
-        context.scene.matgen.status = message
+        runtime.state.status = message
         self.report({"INFO"}, message)
         return {"FINISHED"}
 
@@ -166,28 +182,45 @@ class MATGEN_OT_generate(Operator):
             return {"CANCELLED"}
 
         self._params = params
+        self._progress = Progress()
+        self._building = False
         self._job = Job(
             generator.generate_raw,
             params["provider_id"],
             params["prompt"],
             params["size"],
             params["config"],
+            self._progress,
         ).start()
 
-        context.scene.matgen.is_running = True
-        context.scene.matgen.status = "Generating... (Esc to cancel)"
+        runtime.state.start(self._progress.describe())
         self._timer = context.window_manager.event_timer_add(_POLL_SECONDS, window=context.window)
         context.window_manager.modal_handler_add(self)
         _tag_redraw(context)
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
-        if event.type == "ESC":
-            context.scene.matgen.status = "Cancelled."
-            self._cleanup(context)  # the worker thread finishes on its own; its result is dropped
+        run = runtime.state
+        if (event.type == "ESC" and event.value == "PRESS") or run.cancel_requested:
+            # Tell the worker; providers that can stop early (ComfyUI) do, others just
+            # finish in the background and their result is dropped.
+            self._progress.cancel()
+            run.status = "Cancelled."
+            self._cleanup(context)
             return {"CANCELLED"}
 
-        if event.type != "TIMER" or self._job is None or not self._job.done:
+        if event.type != "TIMER" or self._job is None:
+            return {"PASS_THROUGH"}
+
+        if not self._job.done:
+            self._show_progress(context)
+            return {"PASS_THROUGH"}
+
+        if not self._building:
+            # Show "Building material" for one tick before the (blocking) main-thread work.
+            self._building = True
+            self._progress.set("Building material")
+            self._show_progress(context)
             return {"PASS_THROUGH"}
 
         try:
@@ -198,17 +231,43 @@ class MATGEN_OT_generate(Operator):
             self._cleanup(context)
             return {"CANCELLED"}
 
-        context.scene.matgen.status = message
+        runtime.state.status = message
         self.report({"INFO"}, message)
         self._cleanup(context)
         return {"FINISHED"}
+
+    def _show_progress(self, context):
+        run = runtime.state
+        text = self._progress.describe()
+        fraction = -1.0 if self._progress.fraction is None else self._progress.fraction
+        if text != run.status or abs(fraction - run.progress) > 1e-4:
+            run.status = text
+            run.progress = fraction
+            _tag_redraw(context)
 
     def cancel(self, context):
         # Blender calls this if it shuts the modal operator down (e.g. closing the file).
         if self._timer is not None:
             context.window_manager.event_timer_remove(self._timer)
             self._timer = None
-        context.scene.matgen.is_running = False
+        if self._progress is not None:
+            self._progress.cancel()
+        runtime.state.stop()
+
+
+class MATGEN_OT_cancel(Operator):
+    bl_idname = "matgen.cancel"
+    bl_label = "Cancel"
+    bl_description = "Stop the running generation (Esc does the same)"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return runtime.state.running
+
+    def execute(self, context):
+        runtime.state.cancel_requested = True  # picked up by the running operator's next tick
+        return {"FINISHED"}
 
 
 class MATGEN_OT_reset_tweaks(Operator):
@@ -243,7 +302,7 @@ class MATGEN_OT_reset_tweaks(Operator):
         return {"FINISHED"}
 
 
-_CLASSES = (MATGEN_OT_generate, MATGEN_OT_reset_tweaks)
+_CLASSES = (MATGEN_OT_generate, MATGEN_OT_cancel, MATGEN_OT_reset_tweaks)
 
 
 def register():

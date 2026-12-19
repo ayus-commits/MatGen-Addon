@@ -12,6 +12,7 @@ import zlib
 import numpy as np
 
 from ..imaging import encode_png
+from ..progress import Progress, report
 from .base import Provider, ProviderConfig
 
 
@@ -36,8 +37,12 @@ class OfflineTestProvider(Provider):
     label = "Offline test pattern"
     description = "Procedural tileable pattern. No network, no key. For testing the pipeline."
     requires_key = False
+    tileable = True  # built from whole sine waves, so it repeats perfectly
 
-    def generate(self, prompt: str, size: int, config: ProviderConfig) -> dict[str, bytes]:
+    def generate(
+        self, prompt: str, size: int, config: ProviderConfig, progress: Progress | None = None
+    ) -> dict[str, bytes]:
+        report(progress, "Drawing test pattern")
         seed = zlib.crc32(prompt.encode("utf-8"))
         rng = np.random.default_rng(seed)
         noise = _tileable_noise(size, rng)

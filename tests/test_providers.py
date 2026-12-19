@@ -108,7 +108,7 @@ def server():
 
 def test_registry():
     ids = [p.id for p in providers.list_providers()]
-    assert ids == ["huggingface", "cloudflare", "openai", "offline"]
+    assert ids == ["huggingface", "cloudflare", "comfyui", "openai", "offline"]
     assert providers.get_provider("offline").requires_key is False
     with pytest.raises(KeyError):
         providers.get_provider("nope")

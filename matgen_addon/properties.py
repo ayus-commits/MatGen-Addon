@@ -48,9 +48,14 @@ class MatGenProperties(PropertyGroup):
         items=_RESOLUTION_ITEMS,
         default="1024",
     )
-    # Runtime state. SKIP_SAVE keeps a stale "running" flag out of saved files.
-    is_running: BoolProperty(default=False, options={"SKIP_SAVE"})
-    status: StringProperty(default="", options={"SKIP_SAVE"})
+    seamless: BoolProperty(
+        name="Make Seamless",
+        description="Blend the image's edges so the texture repeats without visible seams. "
+        "Turn it off to keep the image exactly as generated (e.g. one big feature, or no repeats)",
+        default=True,
+    )
+    # Whether a generation is running, its progress and messages live in runtime.py,
+    # outside Blender's data, so Ctrl+Z can't rewind them.
 
 
 def _apply(settings, _context):

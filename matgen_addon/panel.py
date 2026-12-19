@@ -3,6 +3,8 @@
 import bpy
 from bpy.types import Panel
 
+from . import runtime
+from .generation.providers import get_provider
 from .materials.node_builder import (
     BUMP_NODE,
     HSV_NODE,
@@ -32,6 +34,9 @@ class MATGEN_PT_main(Panel):
         col.prop(props, "prompt", text="", icon="MATERIAL")
         col.prop(props, "provider", text="")
         col.prop(props, "resolution", text="")
+        row = layout.row()
+        row.enabled = not get_provider(props.provider).tileable  # nothing to fix for tileable providers
+        row.prop(props, "seamless")
 
         warning = missing_settings(get_prefs(context), props.provider)
         if warning:
@@ -44,11 +49,19 @@ class MATGEN_PT_main(Panel):
 
         row = layout.row()
         row.scale_y = 1.5
+        run = runtime.state
+        if run.running:
+            row.operator("matgen.cancel", icon="CANCEL")
+            if run.progress >= 0.0:
+                layout.progress(factor=run.progress, type="BAR", text=run.status)
+            else:
+                layout.label(text=run.status, icon="SORTTIME")
+            return
         row.operator("matgen.generate", icon="SHADERFX")
 
-        if props.status:
-            icon = "ERROR" if props.status.startswith("Error") else "INFO"
-            layout.label(text=props.status, icon=icon)
+        if run.status:
+            icon = "ERROR" if run.status.startswith("Error") else "INFO"
+            layout.label(text=run.status, icon=icon)
 
 
 def _active_matgen_material(context):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from .. import net
 from ..errors import ProviderError
+from ..progress import Progress, report
 from .base import Provider, ProviderConfig
 
 DEFAULT_MODEL = "gpt-image-1"
@@ -30,7 +31,9 @@ class OpenAIProvider(Provider):
     description = "OpenAI image generation. Needs an API key and bills per image."
     requires_key = True
 
-    def generate(self, prompt: str, size: int, config: ProviderConfig) -> dict[str, bytes]:
+    def generate(
+        self, prompt: str, size: int, config: ProviderConfig, progress: Progress | None = None
+    ) -> dict[str, bytes]:
         if not config.api_key:
             raise ProviderError("Add your OpenAI API key in the add-on preferences.")
         model = config.model or DEFAULT_MODEL
@@ -38,6 +41,7 @@ class OpenAIProvider(Provider):
         payload = {"model": model, "prompt": prompt, "n": 1, "size": _pick_size(model, size)}
         if model.startswith("dall-e"):
             payload["response_format"] = "b64_json"  # gpt-image models always return base64
+        report(progress, "Waiting for OpenAI")
         body, _ = net.request(
             f"{base}/images/generations",
             payload=payload,

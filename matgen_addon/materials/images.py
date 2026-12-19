@@ -50,6 +50,15 @@ def load_image(path: Path, pack: bool = False) -> bpy.types.Image:
     return image
 
 
+def read_array(path: Path) -> np.ndarray:
+    """Read an image file into an array (row 0 = bottom) without leaving it in the .blend."""
+    image = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        return image_to_array(image)
+    finally:
+        bpy.data.images.remove(image)
+
+
 def image_to_array(image: bpy.types.Image) -> np.ndarray:
     """Blender image -> float32 array (H, W, 3), values 0..1, row 0 = bottom."""
     width, height = image.size

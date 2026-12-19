@@ -25,6 +25,7 @@ import urllib.parse
 
 from .. import net
 from ..errors import ProviderError
+from ..progress import Progress, report
 from .base import Provider, ProviderConfig
 
 DEFAULT_MODEL = "black-forest-labs/FLUX.1-schnell"
@@ -187,12 +188,16 @@ class HuggingFaceProvider(Provider):
     description = "Hosted text-to-image via Hugging Face. Needs an access token."
     requires_key = True
 
-    def generate(self, prompt: str, size: int, config: ProviderConfig) -> dict[str, bytes]:
+    def generate(
+        self, prompt: str, size: int, config: ProviderConfig, progress: Progress | None = None
+    ) -> dict[str, bytes]:
         if not config.api_key:
             raise ProviderError("Add your Hugging Face token in the add-on preferences.")
         model = config.model or DEFAULT_MODEL
         router = (config.base_url or DEFAULT_ROUTER_URL).rstrip("/")
+        report(progress, "Looking up the model on Hugging Face")
         inference_provider, provider_model = resolve_provider(model, config.inference_provider, config)
         headers = {"Authorization": f"Bearer {config.api_key}"}
+        report(progress, f"Waiting for Hugging Face ({inference_provider})")
         image = _CALLERS[inference_provider](router, provider_model, prompt, size, headers, config)
         return {"basecolor": image}

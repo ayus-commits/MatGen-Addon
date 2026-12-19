@@ -1,6 +1,6 @@
 # MatGen Roadmap
 
-**Status:** Phases 1 to 4 are implemented. Phase 5 is next.
+**Status:** Phases 1 to 6 are implemented, plus the progress indicator and undo checks from Phase 7.
 
 MatGen is a Blender addon. The user selects an object, types a prompt (for example "weathered oak wood"), and MatGen generates a PBR material and applies it to the object automatically.
 
@@ -124,6 +124,16 @@ Three design rules hold for the whole project:
 
 **Result:** textures repeat without visible seams, and users can adjust scale and direction without opening any other Blender editor.
 
+**Implemented as:**
+- `generation/seamless.py`: half-offset and blend, one axis at a time. It touches only a band along the edges and leaves the middle as generated. It is a **Make Seamless** checkbox, on by default and skipped for providers marked `tileable` (the offline pattern, and later PBR-native providers). The image as generated is kept as `..._original`.
+- Per-material tweaks in `material.matgen`, shown as three panel sections, each with a reset:
+  - **Placement**: Real Size / Fit to Object, Scale, Stretch XYZ, Shift, Rotation, Edge Blend. Carried over when you regenerate.
+  - **Color**: Hue, Saturation, Brightness, Contrast.
+  - **Surface**: Roughness, Metallic, Bump Strength / Depth / Invert.
+- Extra providers added along the way:
+  - **Cloudflare Workers AI**, with a free daily allowance.
+  - A Hugging Face **Inference Provider** setting: auto, hf-inference, fal-ai, replicate, wavespeed.
+
 ---
 
 ## Phase 6: PBR-native providers (ComfyUI first)
@@ -141,6 +151,14 @@ Three design rules hold for the whole project:
 
 **How it works:** the provider returns the same map dictionary as before, so the node builder and projection code don't change at all. Only the provider list grows.
 
+**Implemented as:** `generation/providers/comfyui.py`.
+- **Built-in workflow:** plain text-to-image for any SD-style checkpoint. The checkpoint is picked in preferences, or the first installed one is used.
+- **Custom workflow:** API-format JSON with `%prompt%` / `%size%` / `%seed%` / `%steps%` / `%cfg%` / `%negative%` placeholders. Maps are recognised from Save Image file prefixes, so a PBR workflow can return a full set.
+- **Progress:** live step progress over ComfyUI's WebSocket, using a minimal stdlib client. It falls back to polling `/history` and `/queue` if the socket fails.
+- **Cancel:** removes the job from the queue and interrupts it.
+- **Errors:** clear messages for "not running", a missing checkpoint, a workflow saved in editor format, node validation errors, and execution errors.
+- **Testing so far:** against a fake ComfyUI server only. Neither local install had a checkpoint yet.
+
 ---
 
 ## Phase 7: Polish and release
@@ -156,6 +174,14 @@ Three design rules hold for the whole project:
 - Basic tests: node builder under `blender --background`, `generation/` code (derivation, prompts, providers) with plain pytest
 
 **Result:** a zip that anyone can install from Blender's preferences.
+
+**Done so far:**
+- **Progress indicator.** The Generate button becomes Cancel. A bar shows the stage, the percentage when the provider knows it, and elapsed time. Run state lives in `runtime.py`, outside Blender's data, so Ctrl+Z during a run can't rewind it.
+- **Undo checked in a real Blender window** (`tests/undo_check_blender.py`):
+  - A generation is one undo step that removes the material and its images, and redo brings them back.
+  - Each panel tweak and Reset undoes on its own.
+  - Cancel changes nothing.
+  - Ctrl+Z pressed mid-run leaves the run going and it still applies its material.
 
 ---
 
