@@ -1,18 +1,65 @@
-# MatGen Addon
+# MatGen
 
-Blender 4.0+ add-on that turns a text prompt into a Principled BSDF material on the selected mesh.
+A Blender add-on that generates a PBR material from a text prompt and applies it to the active object.
+
+Status: phases 1 to 4 of [docs/roadmap.md](docs/roadmap.md) are done. Prompt in, base color image from a provider, roughness / height / normal derived from it, all wired into a Principled BSDF with box (triplanar) projection, so no UVs are needed.
+
+Needs Blender 4.2 or newer. Tested headless with Blender 5.0.
 
 ## Install
 
-1. Zip the `addons/matgen` folder (or use `dist/matgen_v1.zip`).
-2. In Blender: **Edit > Preferences > Add-ons > Install**.
-3. Enable **MatGen**.
-4. Open the 3D Viewport sidebar tab **MatGen**.
+```
+python scripts/build_zip.py
+```
 
-## Usage
+Then in Blender: **Edit > Preferences > Get Extensions > (v menu) > Install from Disk**, and pick `dist/matgen-0.1.0.zip`.
 
-1. Select a mesh.
-2. Enter a material prompt and provider.
-3. Click **Generate Material**.
+For development, link the folder instead of zipping:
 
-**Mock** writes placeholder textures (no API, no GPU). **Online** and **Local** generate a real albedo, then derive aligned normal, roughness, and metallic maps.
+```
+python scripts/dev_install.py 4.2      # your Blender version
+```
+
+Enable **MatGen** in Edit > Preferences > Add-ons. After code changes, restart Blender or run F3 > Reload Scripts.
+
+## Use
+
+1. Open the 3D Viewport sidebar (N) and pick the **MatGen** tab.
+2. Select a mesh, curve or text object.
+3. Type a prompt, choose a provider and press **Generate Material**.
+4. Tweak roughness and bump strength under **Material Tweaks**.
+
+Providers:
+
+| Provider | Needs | Notes |
+|---|---|---|
+| Offline test pattern | nothing | Procedural pattern. Use it to check that everything works. |
+| Hugging Face | access token | Free accounts get very small monthly credits. Model is configurable in preferences. |
+| OpenAI | API key | Paid per image. Always returns 1024 px for the newer image models. |
+
+Put keys in **Preferences > Add-ons > MatGen**. They are stored in plain text in Blender's user preferences.
+
+Textures are saved in a `matgen_textures` folder next to your .blend file (or the folder set in preferences). In an unsaved file they go to a temp folder and are packed into the file.
+
+## How it works
+
+```
+prompt -> provider (worker thread) -> basecolor image
+       -> main thread: decode, derive height / roughness / normal (numpy)
+       -> Principled BSDF node tree -> applied to the object
+```
+
+- `matgen_addon/generation/` never imports `bpy`: providers, prompt building, map derivation, background jobs.
+- `matgen_addon/materials/` is the Blender side: images and the node tree.
+- Normal detail uses a **Bump node driven by the height map**, because a tangent-space normal map needs UVs and box projection has none. The derived normal map is still generated and saved for later UV modes.
+
+## Tests
+
+```
+python -m pytest                      # pure-Python tests, no Blender needed
+python tests/smoke_blender.py         # headless Blender test, needs `pip install bpy` (Python 3.11 for bpy 5.0)
+```
+
+## Adding a provider
+
+Write a class in `matgen_addon/generation/providers/` that implements `generate(prompt, size, config) -> {"basecolor": png_bytes, ...}`, then add it to `_PROVIDERS` in `providers/__init__.py`. If it needs settings, add fields in `preferences.py`.

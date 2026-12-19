@@ -1,5 +1,6 @@
 # Python
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *.pyc
 
@@ -11,3 +12,8 @@ venv/
 .venv/
 env/
 
+
+#
+generated/
+dist/
+*.blend1

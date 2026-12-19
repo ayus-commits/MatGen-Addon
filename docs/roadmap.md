@@ -1,5 +1,7 @@
 # MatGen Roadmap
 
+**Status:** Phases 1 to 4 are implemented. Phase 5 is next.
+
 MatGen is a Blender addon. The user selects an object, types a prompt (for example "weathered oak wood"), and MatGen generates a PBR material and applies it to the object automatically.
 
 This roadmap lists the steps in the order we build them. Each step says what we build, what it produces, and how it works.
@@ -61,7 +63,9 @@ Three design rules hold for the whole project:
 - Material is assigned to the selected object, replacing or adding to its material slot.
 - `materials/images.py` loads images into Blender, sets colorspaces, converts between Blender pixels and numpy arrays, and packs images into the .blend file so they survive a reload.
 
-**Result:** pressing the button applies a material using a local test image (and test maps) to any object.
+**Result:** pressing the button applies a material using a local test image (and test maps) to any object. The offline test provider (`generation/providers/offline.py`) supplies that image, so the whole pipeline can be tried without a network or a key.
+
+**Implementation note:** surface detail uses a **Bump node driven by the height map**, not a Normal Map node. A tangent-space normal map needs UVs, and box projection has none. The normal map is still derived and saved, and `node_builder.build_material(..., normal_mode='NORMAL_MAP')` wires it for the UV modes in Phase 9.
 
 **How it works:** Box projection projects the texture along the X, Y and Z axes and blends the seams, so the object looks textured even without UVs.
 
@@ -101,7 +105,7 @@ Three design rules hold for the whole project:
 - `generator.py` runs this fallback whenever a provider returns fewer maps than needed.
 - The node builder now wires all maps, with sliders for strength (roughness multiplier, normal strength).
 
-**Result:** one prompt produces a full material with basecolor, roughness, metallic and normal.
+**Result:** one prompt produces a full material with basecolor, roughness, metallic and normal. Metallic is a plain number (1 if the prompt names a metal, else 0) unless the provider returns a metallic image.
 
 **How it works:** these maps are estimates based on image brightness, so they are not physically accurate. They look decent for many surfaces, and later phases replace them with better maps.
 

@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "matgen"
+version = "0.1.0"
+name = "MatGen"
+tagline = "Generate PBR materials from a text prompt"
+maintainer = "Ayush Malik <aaayushmalik283@gmail.com>"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Material"]
+
+[permissions]
+network = "Send prompts to the image provider you choose"
+files = "Save generated textures next to your .blend file"
