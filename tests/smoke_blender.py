@@ -84,8 +84,12 @@ names = {n.label for n in tex_nodes}
 check(names == {"MatGen basecolor", "MatGen roughness", "MatGen height"}, f"texture nodes: {sorted(names)}")
 check(all(n.projection == "BOX" for n in tex_nodes), "all textures use box projection")
 
-base_node = link_from(bsdf, "Base Color")
-check(base_node is not None and base_node.type == "TEX_IMAGE", "base color is wired to an image texture")
+contrast_node = link_from(bsdf, "Base Color")
+check(contrast_node is not None and contrast_node.type == "BRIGHTCONTRAST", "base color goes through Brightness/Contrast")
+hsv_node = link_from(contrast_node, "Color")
+check(hsv_node is not None and hsv_node.type == "HUE_SAT", "...after Hue/Saturation")
+base_node = link_from(hsv_node, "Color")
+check(base_node is not None and base_node.type == "TEX_IMAGE", "...fed by the base color image texture")
 check(base_node.image.colorspace_settings.name == "sRGB", "base color image is sRGB")
 
 rough_math = link_from(bsdf, "Roughness")
@@ -106,8 +110,46 @@ check(coords_ok, "every texture is fed by the shared Mapping node")
 
 from matgen_addon.materials import node_builder  # noqa: E402
 
-controls = [label for label, _ in node_builder.find_controls(mat)]
-check(controls == ["Roughness", "Bump Strength"], f"panel controls found: {controls}")
+s = mat.matgen
+mapping = node_builder.find_mapping(mat)
+check(mapping is not None and mapping.name == node_builder.MAPPING_NODE, "shared Mapping node is named")
+check(tuple(mapping.inputs["Scale"].default_value) == (1.0, 1.0, 1.0), "default scale is 1")
+
+# Placement: scale 2 with stretch X 2 -> pattern 4x bigger along X -> Mapping scale 0.25 there.
+s.scale = 2.0
+s.stretch = (2.0, 1.0, 1.0)
+check(all(abs(a - b) < 1e-6 for a, b in zip(mapping.inputs["Scale"].default_value, (0.25, 0.5, 0.5))),
+      f"scale + stretch reach the Mapping node {tuple(mapping.inputs['Scale'].default_value)}")
+s.offset = (0.5, 0.25, 0.0)
+check(tuple(mapping.inputs["Location"].default_value) == (0.5, 0.25, 0.0), "shift sets Mapping location")
+s.rotation = (0.0, 0.0, 1.5708)
+check(abs(mapping.inputs["Rotation"].default_value[2] - 1.5708) < 1e-5, "rotation sets Mapping rotation")
+s.coordinates = "GENERATED"
+check(mapping.inputs["Vector"].links[0].from_socket.name == "Generated", "Fit to Object uses Generated coordinates")
+s.coordinates = "OBJECT"
+check(mapping.inputs["Vector"].links[0].from_socket.name == "Object", "Real Size uses Object coordinates")
+s.edge_blend = 0.6
+check(all(abs(n.projection_blend - 0.6) < 1e-6 for n in tex_nodes), "edge blend reaches every image node")
+s.scale = 0.0
+check(s.scale > 0, "scale stays above zero")
+
+# Colour and surface.
+s.hue_shift, s.saturation, s.brightness, s.contrast = 0.2, 1.5, 0.8, 0.3
+check(abs(hsv_node.inputs["Hue"].default_value - 0.7) < 1e-6 and abs(hsv_node.inputs["Value"].default_value - 0.8) < 1e-6
+      and abs(contrast_node.inputs["Contrast"].default_value - 0.3) < 1e-6, "colour settings reach the nodes")
+s.roughness, s.metallic, s.bump_strength, s.bump_depth, s.invert_bump = 0.5, 0.7, 0.4, 0.05, True
+check(abs(rough_math.inputs[1].default_value - 0.5) < 1e-6, "roughness multiplier set")
+check(abs(bsdf.inputs["Metallic"].default_value - 0.7) < 1e-6, "metallic set")
+check(abs(bump.inputs["Strength"].default_value - 0.4) < 1e-6 and abs(bump.inputs["Distance"].default_value - 0.05) < 1e-6
+      and bump.invert, "bump strength, depth and invert set")
+
+# Reset puts each section back (metallic back to the prompt's guess, 0 for wood).
+for section in ("COLOR", "SURFACE"):
+    check(bpy.ops.matgen.reset_tweaks(section=section) == {"FINISHED"}, f"reset {section}")
+check(s.hue_shift == 0.0 and s.saturation == 1.0 and abs(hsv_node.inputs["Hue"].default_value - 0.5) < 1e-6, "colour reset")
+check(s.metallic == 0.0 and not bump.invert and s.roughness == 1.0, "surface reset")
+s.scale, s.stretch, s.offset, s.rotation = 2.0, (1.0, 1.0, 1.0), (0.5, 0.0, 0.0), (0.0, 0.0, 0.0)
+s.hue_shift = 0.3
 
 # Files on disk (unsaved .blend -> temp folder, images packed).
 img_paths = sorted(Path(bpy.path.abspath(n.image.filepath)).name for n in tex_nodes)
@@ -125,6 +167,13 @@ mat2 = obj.active_material
 check(mat2 is not mat and len(obj.material_slots) == 1, "second run replaces the material in the same slot")
 bsdf2 = next(n for n in mat2.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
 check(bsdf2.inputs["Metallic"].default_value == 1.0, "steel prompt -> metallic 1")
+map2 = node_builder.find_mapping(mat2)
+check(mat2.matgen.scale == 2.0 and tuple(mat2.matgen.offset) == (0.5, 0.0, 0.0)
+      and abs(map2.inputs["Scale"].default_value[0] - 0.5) < 1e-6, "regenerating keeps placement")
+check(mat2.matgen.hue_shift == 0.0, "regenerating does not carry colour tweaks over")
+check(mat2.matgen.metallic == 1.0, "metallic slider starts at the prompt's guess")
+check(bpy.ops.matgen.reset_tweaks(section="PLACEMENT") == {"FINISHED"} and mat2.matgen.scale == 1.0
+      and tuple(map2.inputs["Location"].default_value) == (0.0, 0.0, 0.0), "placement reset")
 
 # Object without slots (new empty mesh) gets a slot appended.
 bpy.ops.mesh.primitive_cube_add()
@@ -169,9 +218,7 @@ background.inputs["Strength"].default_value = 1.0
 scene.world = world
 bpy.ops.object.camera_add(location=(0, -4, 0), rotation=(1.5708, 0, 0))
 scene.camera = bpy.context.active_object
-for n in obj.active_material.node_tree.nodes:
-    if n.type == "MAPPING":
-        n.inputs["Scale"].default_value = (4.0, 4.0, 4.0)  # repeat the tile so the sphere shows detail
+obj.active_material.matgen.scale = 0.25  # repeat the tile so the sphere shows detail
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 8
@@ -188,6 +235,24 @@ centre = px[48:80, 48:80]
 check(centre.std() > 0.01, f"render shows texture variation (std={centre.std():.3f})")
 check(not (centre[..., 0].mean() > 0.9 and centre[..., 1].mean() < 0.1 and centre[..., 2].mean() > 0.9), "render is not the magenta missing-texture colour")
 print("render saved to", out)
+
+
+def render_centre(path):
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+    img = bpy.data.images.load(str(path))
+    buf = np.empty(128 * 128 * 4, dtype=np.float32)
+    img.pixels.foreach_get(buf)
+    return buf.reshape(128, 128, 4)[48:80, 48:80, :3]
+
+
+tweaked = obj.active_material.matgen
+tweaked.offset = (0.37, 0.21, 0.0)
+shifted = render_centre(out.with_name("shifted.png"))
+check(np.abs(shifted - centre).mean() > 0.005, "shifting the texture changes the render")
+tweaked.brightness = 0.3
+darker = render_centre(out.with_name("darker.png"))
+check(darker.mean() < shifted.mean() * 0.8, f"brightness 0.3 darkens the render ({shifted.mean():.3f} -> {darker.mean():.3f})")
 
 matgen_addon.unregister()
 check(not hasattr(bpy.types.Scene, "matgen"), "unregister removes scene.matgen")

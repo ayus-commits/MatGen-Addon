@@ -19,8 +19,14 @@ from .generation.jobs import Job
 from .generation.prompt import clean_prompt, slugify
 from .materials import images, node_builder
 from .preferences import get_prefs, get_provider_config
+from .properties import COLOR_KEYS, PLACEMENT_KEYS, SURFACE_KEYS
 
 _POLL_SECONDS = 0.2
+
+
+def _copy(value):
+    """Plain copy of a property value (vectors come back as bpy arrays tied to the old material)."""
+    return tuple(value) if hasattr(value, "__len__") and not isinstance(value, str) else value
 
 
 def _tag_redraw(context):
@@ -78,6 +84,14 @@ class MATGEN_OT_generate(Operator):
         if obj is None or not hasattr(obj.data, "materials"):
             raise ProviderError("The target object no longer exists.")
 
+        # Regenerating keeps how the user placed the texture (not colour or surface tweaks).
+        previous = obj.active_material
+        placement = (
+            {key: _copy(getattr(previous.matgen, key)) for key in PLACEMENT_KEYS}
+            if node_builder.is_matgen(previous)
+            else {}
+        )
+
         out_dir = images.resolve_output_dir(params["output_dir"])
         stem = f"{slugify(params['prompt'])}_{time.strftime('%H%M%S')}"
         pack = not bpy.data.filepath  # unsaved file: temp textures could vanish, so embed them
@@ -101,6 +115,11 @@ class MATGEN_OT_generate(Operator):
             metallic_value=completion.metallic_value,
             prompt=params["prompt"],
         )
+        settings = mat.matgen
+        settings.metallic = completion.metallic_value
+        for key, value in placement.items():
+            setattr(settings, key, value)
+        node_builder.apply_settings(mat, settings)
         node_builder.assign_material(obj, mat)
 
         derived = ", ".join(sorted(completion.derived)) or "none"
@@ -192,7 +211,39 @@ class MATGEN_OT_generate(Operator):
         context.scene.matgen.is_running = False
 
 
-_CLASSES = (MATGEN_OT_generate,)
+class MATGEN_OT_reset_tweaks(Operator):
+    bl_idname = "matgen.reset_tweaks"
+    bl_label = "Reset"
+    bl_description = "Put this section's settings back to their defaults"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    section: bpy.props.EnumProperty(
+        items=[("PLACEMENT", "Placement", ""), ("COLOR", "Color", ""), ("SURFACE", "Surface", "")]
+    )
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and node_builder.is_matgen(obj.active_material)
+
+    def execute(self, context):
+        mat = context.active_object.active_material
+        settings = mat.matgen
+        keys = {"PLACEMENT": PLACEMENT_KEYS, "COLOR": COLOR_KEYS, "SURFACE": SURFACE_KEYS}[self.section]
+        for key in keys:
+            prop = settings.bl_rna.properties[key]
+            if key == "metallic":
+                value = float(mat.get(node_builder.METALLIC_GUESS, prop.default))
+            elif getattr(prop, "is_array", False):
+                value = tuple(prop.default_array)
+            else:
+                value = prop.default
+            setattr(settings, key, value)
+        node_builder.apply_settings(mat, settings)
+        return {"FINISHED"}
+
+
+_CLASSES = (MATGEN_OT_generate, MATGEN_OT_reset_tweaks)
 
 
 def register():

@@ -27,7 +27,18 @@ Enable **MatGen** in Edit > Preferences > Add-ons. After code changes, restart B
 1. Open the 3D Viewport sidebar (N) and pick the **MatGen** tab.
 2. Select a mesh, curve or text object.
 3. Type a prompt, choose a provider and press **Generate Material**.
-4. Tweak roughness and bump strength under **Material Tweaks**.
+4. Adjust the result in the three sections under the main panel. Every change shows up live, is saved with that material, and each section has a reset arrow in its header.
+   - **Placement**
+     - **Real Size / Fit to Object**: keep the same real-world pattern size on every object, or stretch one tile over this object's bounds.
+     - **Scale**: bigger or smaller pattern.
+     - **Stretch X/Y/Z**: lengthen it along one axis, e.g. long planks.
+     - **Shift**: slide it, in tiles, to move a seam or knot out of view.
+     - **Rotation**: e.g. Z 90° to turn wood grain.
+     - **Edge Blend**: soften or sharpen where the texture meets at corners.
+   - **Color**: Hue, Saturation, Brightness, Contrast.
+   - **Surface**: Roughness, Metallic (starts at the prompt's guess), Bump Strength, Bump Depth, Invert Bump.
+
+   Regenerating on the same object keeps your Placement settings. Color and Surface start fresh for the new texture.
 
 Providers:
 
